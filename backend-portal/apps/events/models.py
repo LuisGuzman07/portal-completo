@@ -21,6 +21,8 @@ class Evento(models.Model):
     fecha_inicio = models.DateTimeField()
     fecha_fin = models.DateTimeField(null=True, blank=True)
     lugar = models.CharField(max_length=250, null=True, blank=True)
+    latitud = models.FloatField(null=True, blank=True)
+    longitud = models.FloatField(null=True, blank=True)
     estado = models.CharField(max_length=30, default='borrador', choices=ESTADOS)
 
     class Meta:

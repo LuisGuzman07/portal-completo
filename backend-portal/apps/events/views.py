@@ -1,8 +1,14 @@
+import re
+import urllib.request
+from urllib.parse import urlparse
+
 from django.db.models import Prefetch, Q
 from django.db import transaction
-from rest_framework import generics
+from rest_framework import generics, status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.audit.models import registrar_auditoria
 from apps.multimedia.models import RecursoMultimedia
@@ -95,3 +101,82 @@ class EventoAdminDetailView(generics.RetrieveUpdateDestroyAPIView):
             registro_afectado_id=event_id,
             detalle=f'Evento eliminado: {titulo}.',
         )
+
+
+def _extract_coords_from_maps_url(url: str):
+    """Extrae (latitud, longitud) desde una URL de Google Maps."""
+    # 1. Pin exacto (!3dLAT!4dLNG)
+    pin_match = re.search(r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)', url)
+    if pin_match:
+        return float(pin_match.group(1)), float(pin_match.group(2))
+
+    # 2. Parámetros query (?q=LAT,LNG, ?query=LAT,LNG, ?ll=LAT,LNG)
+    query_match = re.search(r'[?&](?:q|query|ll|center)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)', url)
+    if query_match:
+        return float(query_match.group(1)), float(query_match.group(2))
+
+    # 3. Centro de vista (@LAT,LNG)
+    at_match = re.search(r'@(-?\d+\.\d+),(-?\d+\.\d+)', url)
+    if at_match:
+        return float(at_match.group(1)), float(at_match.group(2))
+
+    return None
+
+
+class ResolveMapUrlView(APIView):
+    """Resuelve enlaces cortos de Google Maps (maps.app.goo.gl) y extrae latitud/longitud."""
+    permission_classes = [IsAuthenticated, CanManageEvents]
+
+    ALLOWED_HOSTS = {
+        'maps.app.goo.gl',
+        'goo.gl',
+        'google.com',
+        'www.google.com',
+        'maps.google.com',
+    }
+
+    def post(self, request):
+        raw_url = (request.data.get('url') or '').strip()
+        if not raw_url:
+            return Response(
+                {'detail': 'Ingresa un enlace de Google Maps.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        parsed = urlparse(raw_url)
+        host = (parsed.hostname or '').lower()
+        if parsed.scheme not in ('http', 'https') or host not in self.ALLOWED_HOSTS:
+            return Response(
+                {'detail': 'Solo se permiten enlaces válidos de Google Maps (google.com o maps.app.goo.gl).'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        coords = _extract_coords_from_maps_url(raw_url)
+        resolved_url = raw_url
+
+        if not coords:
+            try:
+                req = urllib.request.Request(
+                    raw_url,
+                    headers={'User-Agent': 'Mozilla/5.0 (compatible; ABOCCRIM-Portal/1.0)'},
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    resolved_url = resp.geturl()
+                coords = _extract_coords_from_maps_url(resolved_url)
+            except Exception as exc:
+                return Response(
+                    {'detail': f'No se pudo resolver el enlace corto de Google Maps: {exc}'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        if not coords:
+            return Response(
+                {'detail': 'No se encontraron coordenadas en el enlace proporcionado. Copia el enlace completo o pega las coordenadas (latitud, longitud).'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response({
+            'latitud': coords[0],
+            'longitud': coords[1],
+            'resolved_url': resolved_url,
+        })

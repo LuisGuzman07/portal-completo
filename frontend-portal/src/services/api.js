@@ -325,6 +325,10 @@ export const eventService = {
     body: data instanceof FormData ? data : JSON.stringify(data),
   }),
   delete: (id) => apiRequest(`/events/${id}/`, { method: 'DELETE' }),
+  resolveMapUrl: (url) => apiRequest('/events/resolve-map-url/', {
+    method: 'POST',
+    body: JSON.stringify({ url }),
+  }),
 };
 
 export const newsService = {

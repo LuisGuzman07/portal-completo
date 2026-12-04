@@ -234,6 +234,8 @@ CREATE TABLE evento (
  fecha_inicio TIMESTAMPTZ NOT NULL,
  fecha_fin TIMESTAMPTZ,
  lugar VARCHAR(250),
+ latitud DOUBLE PRECISION,
+ longitud DOUBLE PRECISION,
  estado VARCHAR(30) NOT NULL DEFAULT 'borrador',
  CONSTRAINT ck_evento_fechas CHECK (fecha_fin IS NULL OR fecha_fin >= fecha_inicio)
 );

@@ -7,8 +7,41 @@ const EMPTY_FORM = {
   fecha_inicio: '',
   fecha_fin: '',
   lugar: '',
+  latitud: '',
+  longitud: '',
   estado: 'borrador',
 };
+
+function extractCoordsFromText(raw) {
+  if (!raw) return null;
+  const text = raw.trim();
+
+  // 1. Pin exacto de Google Maps (!3dLAT!4dLNG)
+  const pinMatch = text.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+  if (pinMatch) {
+    return { lat: pinMatch[1], lng: pinMatch[2] };
+  }
+
+  // 2. Parámetros query (?q=LAT,LNG, ?query=LAT,LNG, ?ll=LAT,LNG)
+  const queryMatch = text.match(/[?&](?:q|query|ll|center)=(-?\d+\.\d+)(?:,|%2C)(-?\d+\.\d+)/);
+  if (queryMatch) {
+    return { lat: queryMatch[1], lng: queryMatch[2] };
+  }
+
+  // 3. Centro de vista (@LAT,LNG)
+  const atMatch = text.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+  if (atMatch) {
+    return { lat: atMatch[1], lng: atMatch[2] };
+  }
+
+  // 4. Coordenadas directas (-16.500366, -68.133292)
+  const directMatch = text.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (directMatch) {
+    return { lat: directMatch[1], lng: directMatch[2] };
+  }
+
+  return null;
+}
 const ESTADOS = [
   ['borrador', 'Borrador'],
   ['publicado', 'Publicado'],
@@ -52,6 +85,10 @@ export default function AdminEventosPage() {
   const [imagePreview, setImagePreview] = useState('');
   const [removeExistingImage, setRemoveExistingImage] = useState(false);
 
+  const [mapUrlInput, setMapUrlInput] = useState('');
+  const [resolvingMapUrl, setResolvingMapUrl] = useState(false);
+  const [mapUrlFeedback, setMapUrlFeedback] = useState({ type: '', text: '' });
+
   const [search, setSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -86,6 +123,8 @@ export default function AdminEventosPage() {
     setImageFile(null);
     setImagePreview('');
     setRemoveExistingImage(false);
+    setMapUrlInput('');
+    setMapUrlFeedback({ type: '', text: '' });
     setError('');
     setNotice('');
     setViewMode('form');
@@ -99,11 +138,15 @@ export default function AdminEventosPage() {
       fecha_inicio: localDateTime(event.fecha_inicio),
       fecha_fin: localDateTime(event.fecha_fin),
       lugar: event.lugar || '',
+      latitud: event.latitud ?? '',
+      longitud: event.longitud ?? '',
       estado: event.estado,
     });
     setImageFile(null);
     setImagePreview(event.imagen_url || '');
     setRemoveExistingImage(false);
+    setMapUrlInput('');
+    setMapUrlFeedback({ type: '', text: '' });
     setError('');
     setNotice('');
     setViewMode('form');
@@ -115,6 +158,8 @@ export default function AdminEventosPage() {
     setImageFile(null);
     setImagePreview('');
     setRemoveExistingImage(false);
+    setMapUrlInput('');
+    setMapUrlFeedback({ type: '', text: '' });
     setViewMode('list');
   };
 
@@ -132,6 +177,70 @@ export default function AdminEventosPage() {
     setImageFile(null);
     setImagePreview('');
     setRemoveExistingImage(true);
+  };
+
+  const handleMapUrlChange = (value) => {
+    setMapUrlInput(value);
+    setMapUrlFeedback({ type: '', text: '' });
+    const coords = extractCoordsFromText(value);
+    if (coords) {
+      setForm((prev) => ({
+        ...prev,
+        latitud: coords.lat,
+        longitud: coords.lng,
+      }));
+      setMapUrlFeedback({
+        type: 'success',
+        text: `Ubicación extraída: ${coords.lat}, ${coords.lng}`,
+      });
+    }
+  };
+
+  const handleResolveMapUrl = async () => {
+    const raw = mapUrlInput.trim();
+    if (!raw) {
+      setMapUrlFeedback({
+        type: 'error',
+        text: 'Pega un enlace de Google Maps o coordenadas (ej. -16.500366, -68.133292).',
+      });
+      return;
+    }
+
+    const directCoords = extractCoordsFromText(raw);
+    if (directCoords) {
+      setForm((prev) => ({
+        ...prev,
+        latitud: directCoords.lat,
+        longitud: directCoords.lng,
+      }));
+      setMapUrlFeedback({
+        type: 'success',
+        text: `Ubicación extraída: ${directCoords.lat}, ${directCoords.lng}`,
+      });
+      return;
+    }
+
+    setResolvingMapUrl(true);
+    setMapUrlFeedback({ type: '', text: '' });
+    try {
+      const res = await eventService.resolveMapUrl(raw);
+      setForm((prev) => ({
+        ...prev,
+        latitud: String(res.latitud),
+        longitud: String(res.longitud),
+      }));
+      setMapUrlFeedback({
+        type: 'success',
+        text: `Ubicación resuelta correctamente: ${res.latitud}, ${res.longitud}`,
+      });
+    } catch (err) {
+      setMapUrlFeedback({
+        type: 'error',
+        text: message(err),
+      });
+    } finally {
+      setResolvingMapUrl(false);
+    }
   };
 
   const save = async (submitEvent) => {
@@ -154,6 +263,16 @@ export default function AdminEventosPage() {
     }
     if (form.lugar.trim()) {
       formData.append('lugar', form.lugar.trim());
+    }
+    if (form.latitud !== '' && form.latitud !== null && form.latitud !== undefined) {
+      formData.append('latitud', String(form.latitud).trim());
+    } else if (editing) {
+      formData.append('latitud', '');
+    }
+    if (form.longitud !== '' && form.longitud !== null && form.longitud !== undefined) {
+      formData.append('longitud', String(form.longitud).trim());
+    } else if (editing) {
+      formData.append('longitud', '');
     }
     formData.append('estado', form.estado);
 
@@ -325,6 +444,93 @@ export default function AdminEventosPage() {
                   ))}
                 </select>
               </label>
+
+              {/* UBICACIÓN EXACTA PARA GOOGLE MAPS (APP MÓVIL) */}
+              <div className="md:col-span-2 p-5 rounded-2xl bg-surface-container-low border border-outline-variant/30 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="material-symbols-outlined text-primary text-xl">location_on</span>
+                    <div>
+                      <span className="text-xs font-bold uppercase tracking-wider text-primary block">
+                        Ubicación Exacta en Mapa (Google Maps)
+                      </span>
+                      <span className="text-[11px] text-on-surface-variant">
+                        Pega un enlace de Google Maps (completo o corto <code className="font-mono">maps.app.goo.gl</code>) o coordenadas para marcar el punto exacto en la app móvil.
+                      </span>
+                    </div>
+                  </div>
+                  {form.latitud !== '' && form.longitud !== '' && (
+                    <a
+                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${form.latitud},${form.longitud}`)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-xs font-bold transition-colors shrink-0"
+                    >
+                      <span className="material-symbols-outlined text-sm">open_in_new</span>
+                      <span>Verificar pin en Google Maps</span>
+                    </a>
+                  )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    className={inputClass}
+                    value={mapUrlInput}
+                    onChange={(e) => handleMapUrlChange(e.target.value)}
+                    placeholder="Pega aquí el enlace de Google Maps o coordenadas (-16.500366, -68.133292)"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleResolveMapUrl}
+                    disabled={resolvingMapUrl}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-on-primary font-bold text-xs whitespace-nowrap transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-base">
+                      {resolvingMapUrl ? 'hourglass_top' : 'my_location'}
+                    </span>
+                    <span>{resolvingMapUrl ? 'Extrayendo...' : 'Extraer ubicación'}</span>
+                  </button>
+                </div>
+
+                {mapUrlFeedback.text && (
+                  <p
+                    className={`text-xs font-medium flex items-center gap-1.5 ${
+                      mapUrlFeedback.type === 'error' ? 'text-error' : 'text-emerald-700'
+                    }`}
+                  >
+                    <span className="material-symbols-outlined text-sm">
+                      {mapUrlFeedback.type === 'error' ? 'error' : 'check_circle'}
+                    </span>
+                    <span>{mapUrlFeedback.text}</span>
+                  </p>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="space-y-1 text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+                    Latitud
+                    <input
+                      type="number"
+                      step="any"
+                      className={inputClass}
+                      value={form.latitud}
+                      onChange={(e) => setForm({ ...form, latitud: e.target.value })}
+                      placeholder="Ej. -16.500366"
+                    />
+                  </label>
+                  <label className="space-y-1 text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+                    Longitud
+                    <input
+                      type="number"
+                      step="any"
+                      className={inputClass}
+                      value={form.longitud}
+                      onChange={(e) => setForm({ ...form, longitud: e.target.value })}
+                      placeholder="Ej. -68.133292"
+                    />
+                  </label>
+                </div>
+              </div>
 
               <label className="space-y-1.5 text-xs font-bold uppercase tracking-wider text-on-surface">
                 Fecha y hora de inicio <span className="text-error">*</span>

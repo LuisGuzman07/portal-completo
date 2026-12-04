@@ -18,8 +18,8 @@ class EventoSerializer(serializers.ModelSerializer):
         model = Evento
         fields = [
             'id', 'titulo', 'descripcion', 'fecha_inicio', 'fecha_fin', 'lugar',
-            'estado', 'creado_por', 'creado_por_nombre', 'imagen', 'eliminar_imagen',
-            'imagen_url', 'recursos_multimedia',
+            'latitud', 'longitud', 'estado', 'creado_por', 'creado_por_nombre',
+            'imagen', 'eliminar_imagen', 'imagen_url', 'recursos_multimedia',
         ]
         read_only_fields = ['id', 'creado_por', 'creado_por_nombre', 'imagen_url', 'recursos_multimedia']
 
